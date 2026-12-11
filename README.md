@@ -6,15 +6,15 @@
 | --- | --- |
 | 产品与技术设计 | [完整方案](DESIGN.md) |
 | 界面交互原型 | [在浏览器打开 prototype.html](design/prototype.html)，可直接切换六个界面并模拟网络 |
-| 当前版本 | v0.2.6，包名 `cn.sonic.watchnote`，面向国行 Xiaomi Watch 5 |
+| 当前版本 | v0.2.7，包名 `cn.sonic.watchnote`，面向国行 Xiaomi Watch 5 |
 | Windows 配置工具 | [configure.cmd](desktop/configure.cmd) |
-| 手表 APK | [watchnote-0.2.6.apk](dist/watchnote-0.2.6.apk) |
+| 手表 APK | [watchnote-0.2.7.apk](dist/watchnote-0.2.7.apk) |
 | APK 构建入口 | [watch-app/build.ps1](watch-app/build.ps1) |
 | 当前业务范围 | 一次性 API 配对、录音打点和原音回听、持久转写队列、得到文字笔记同步 |
 
 ## 配置凭据
 
-1. 安装 APK。手表已授权调试时，在本机确认设备并运行 `adb -s <序列号> install -r dist/watchnote-0.2.6.apk`。同签名覆盖安装会保留配置。电脑的 `PATH` 需能找到 Android Platform Tools 的 `adb` 和带 Tk 的 Python 3.10 或更新版本。
+1. 安装 APK。手表已授权调试时，在本机确认设备并运行 `adb -s <序列号> install -r dist/watchnote-0.2.7.apk`。同签名覆盖安装会保留配置。电脑的 `PATH` 需能找到 Android Platform Tools 的 `adb` 和带 Tk 的 Python 3.10 或更新版本。
 2. 首次使用在项目目录安装 `python -m pip install -r desktop/requirements.txt`，然后双击 `desktop/configure.cmd`。选择目标设备，只填写本次要配置或更新的服务。
 3. 得到字段为 Client ID 和 API Key。讯飞填写同一应用的 App ID、API Key 和 API Secret。使用「录音文件转写标准版」时，API Secret 一栏填写该服务的 `secretKey`。点「开始配对」，比对电脑和手表上的配对码，再在表上点「确认」。也可从手表「设置 → 网页配置中心」配置相同字段。
 4. 两端都按服务显示结果。得到从手表使用只读列表接口验证，失败时原配置保留。讯飞先作为待验证配置保存，第一次成功取得转写正文后，表上显示「已验证」。更新凭据期间保留已有验证过的配置。

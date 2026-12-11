@@ -16,6 +16,8 @@ final class VoiceNote {
     enum Phase { CAPTURING, LOCAL_SAVE, AUDIO_READY, UPLOAD_UNKNOWN, PROCESSING, TEXT_READY, NOTE_UNKNOWN, SYNCED }
 
     private static final DateTimeFormatter DAY_MINUTE = DateTimeFormatter.ofPattern("MM-dd HH:mm", Locale.ROOT);
+    private static final DateTimeFormatter RECORDING_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.ROOT);
+
     final String id;
     final long started;
     final String offset;
@@ -101,7 +103,7 @@ final class VoiceNote {
 
     String markdown() {
         StringBuilder text = new StringBuilder("录制时间 ")
-                .append(DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(recordedAt().withNano(0)))
+                .append(RECORDING_TIME.format(recordedAt()))
                 .append("\n\n").append(transcript);
         if (!marks.isEmpty()) {
             text.append("\n\n**打点**\n");
