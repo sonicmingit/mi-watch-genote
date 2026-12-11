@@ -29,6 +29,7 @@ final class VoiceApis {
     private static final String XFYUN = "https://office-api-ist-dx.iflyaisol.com/v2/";
     private static final String XFYUN_STANDARD = "https://raasr.xfyun.cn/v2/api/";
     static final String LEGACY_UNKNOWN_KEY = "讯飞请求未成功（000002）";
+    static final String LEGACY_BAD_SIGNATURE = "讯飞凭据或服务权限未通过（100009）";
     private static final String GETNOTE = "https://openapi.biji.com/open/api/v1/resource/note/";
     private static final DateTimeFormatter SIGNED_TIME = DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ssxx", Locale.ROOT);
     private static final SecureRandom RANDOM = new SecureRandom();
@@ -50,7 +51,7 @@ final class VoiceApis {
                 return uploadTo(resolver, note, account, false);
             } catch (Failure rejected) {
                 // Only the explicit pre-order credential rejection permits a second upload.
-                if (rejected.kind != Kind.KEY_NOT_FOUND) throw rejected;
+                if (rejected.kind != Kind.MODEL_AUTH_REJECTED) throw rejected;
             }
         }
         return uploadTo(resolver, note, account, true);
@@ -113,7 +114,9 @@ final class VoiceApis {
         if ("000000".equals(code) || "0".equals(code)) return json.getJSONObject("content");
         String safe = CloudHttp.token(code);
         String message = "讯飞请求未成功" + (safe.isEmpty() ? "" : "（" + safe + "）");
-        if (!standard && write && "000002".equals(code)) throw new Failure(Kind.KEY_NOT_FOUND, message, 0);
+        if (!standard && write && ("000002".equals(code) || "100009".equals(code))) {
+            throw new Failure(Kind.MODEL_AUTH_REJECTED, message, 0);
+        }
         if (standard && ("26625".equals(code) || "26633".equals(code))) {
             throw failure(Kind.REJECTED, "讯飞标准版转写时长不足（" + code + "）", response);
         }
@@ -286,7 +289,7 @@ final class VoiceApis {
     private static String encode(String value) throws IOException { return URLEncoder.encode(value, "UTF-8"); }
     private static InputStream jsonBody(String value) { return new ByteArrayInputStream(value.getBytes(StandardCharsets.UTF_8)); }
 
-    enum Kind { CONFIG, KEY_NOT_FOUND, REJECTED, RETRY, UNKNOWN, PENDING, ORDER_FAILED }
+    enum Kind { CONFIG, MODEL_AUTH_REJECTED, REJECTED, RETRY, UNKNOWN, PENDING, ORDER_FAILED }
 
     static final class Failure extends Exception {
         final Kind kind;

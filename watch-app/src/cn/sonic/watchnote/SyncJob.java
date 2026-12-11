@@ -6,6 +6,7 @@ import android.app.job.JobScheduler;
 import android.app.job.JobService;
 import android.content.ComponentName;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -22,6 +23,7 @@ import org.json.JSONException;
 public final class SyncJob extends JobService {
     private static final int JOB_ID = 4102;
     private static final String STANDARD_ACCOUNT = "xfyunStandardAccount";
+    private static final String AUTH_RECOVERY_APPLIED = "xfyunAuthRecoveryV025";
     private static final long NO_RETRY = Long.MAX_VALUE;
     private static final ExecutorService WORKER = Executors.newSingleThreadExecutor();
     private static volatile Run current;
@@ -96,14 +98,18 @@ public final class SyncJob extends JobService {
         try {
             long earliest = NO_RETRY;
             NoteStore store = new NoteStore(app);
+            SharedPreferences settings = app.getSharedPreferences("settings", MODE_PRIVATE);
+            boolean recoverOldRejections = !settings.getBoolean(AUTH_RECOVERY_APPLIED, false);
             for (VoiceNote note : store.all()) {
-                if (note.phase == VoiceNote.Phase.AUDIO_READY && note.waitingForConfig && note.orderId.isEmpty()
-                        && VoiceApis.LEGACY_UNKNOWN_KEY.equals(note.problem)) {
+                if (recoverOldRejections && note.phase == VoiceNote.Phase.AUDIO_READY && note.waitingForConfig
+                        && note.orderId.isEmpty() && !note.standardAsr
+                        && (VoiceApis.LEGACY_UNKNOWN_KEY.equals(note.problem) || VoiceApis.LEGACY_BAD_SIGNATURE.equals(note.problem))) {
                     note.advance(VoiceNote.Phase.AUDIO_READY);
                     store.save(note);
                 }
                 if (note.cloudQueued()) earliest = Math.min(earliest, note.due);
             }
+            if (recoverOldRejections) settings.edit().putBoolean(AUTH_RECOVERY_APPLIED, true).apply();
             if (earliest == NO_RETRY) {
                 if (scheduler.getPendingJob(JOB_ID) != null) scheduler.cancel(JOB_ID);
                 scheduledFor = -1;
@@ -304,7 +310,7 @@ public final class SyncJob extends JobService {
         note.phase = source;
         switch (failure.kind) {
             case CONFIG:
-            case KEY_NOT_FOUND: block(note, failure.getMessage(), true); break;
+            case MODEL_AUTH_REJECTED: block(note, failure.getMessage(), true); break;
             case REJECTED: block(note, failure.getMessage(), false); break;
             case ORDER_FAILED:
                 note.advance(VoiceNote.Phase.AUDIO_READY);
