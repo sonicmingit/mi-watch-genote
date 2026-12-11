@@ -23,6 +23,7 @@ import org.json.JSONException;
 public final class SyncJob extends JobService {
     private static final int JOB_ID = 4102;
     private static final String STANDARD_ACCOUNT = "xfyunStandardAccount";
+    private static final String TRANSCRIPTION_MODE = "transcriptionMode";
     private static final String AUTH_RECOVERY_APPLIED = "xfyunAuthRecoveryV025";
     private static final long NO_RETRY = Long.MAX_VALUE;
     private static final ExecutorService WORKER = Executors.newSingleThreadExecutor();
@@ -36,6 +37,19 @@ public final class SyncJob extends JobService {
     }
 
     static boolean isSending(VoiceNote note) { return note.id.equals(sending); }
+
+    static TranscriptionMode transcriptionMode(Context context) {
+        return TranscriptionMode.fromPreference(context.getSharedPreferences("settings", MODE_PRIVATE)
+                .getString(TRANSCRIPTION_MODE, ""));
+    }
+
+    static void setTranscriptionMode(Context context, TranscriptionMode mode) {
+        // Choosing a mode again also forgets the automatic standard-version preference,
+        // so 自动 tries the large model first after the account gains model access.
+        context.getSharedPreferences("settings", MODE_PRIVATE).edit()
+                .putString(TRANSCRIPTION_MODE, mode.name()).remove(STANDARD_ACCOUNT).apply();
+        kick(context);
+    }
 
     static void setWifiOnly(Context context, boolean enabled) {
         context.getSharedPreferences("settings", MODE_PRIVATE).edit().putBoolean("wifiOnly", enabled).apply();
@@ -201,24 +215,48 @@ public final class SyncJob extends JobService {
         try {
             switch (source) {
                 case AUDIO_READY: {
-                    CredentialStore.Account account = require(credentials, ServiceCredentials.XFYUN, "");
+                    TranscriptionMode mode = transcriptionMode(this);
+                    CredentialStore.Account model = mode == TranscriptionMode.STANDARD ? null
+                            : credentials.xfyunAccount(false, "");
+                    CredentialStore.Account standard = mode == TranscriptionMode.MODEL ? null
+                            : credentials.xfyunAccount(true, "");
+                    if (mode == TranscriptionMode.MODEL && model == null) throw missing(TranscriptionMode.MODEL.label);
+                    if (mode == TranscriptionMode.STANDARD && standard == null) throw missing(TranscriptionMode.STANDARD.label);
+                    if (model == null && standard == null) throw missing("讯飞转写");
+                    boolean useStandard = model == null || (mode == TranscriptionMode.AUTO && standard != null
+                            && model.id.equals(standard.id) && standard.id.equals(
+                            getSharedPreferences("settings", MODE_PRIVATE).getString(STANDARD_ACCOUNT, "")));
+                    CredentialStore.Account account = useStandard ? standard : model;
                     note.orderNonce = VoiceApis.nonce();
                     note.asrAccount = account.id;
-                    note.standardAsr = account.id.equals(getSharedPreferences("settings", MODE_PRIVATE)
-                            .getString(STANDARD_ACCOUNT, ""));
+                    note.standardAsr = useStandard;
                     note.phase = VoiceNote.Phase.UPLOAD_UNKNOWN;
                     note.problem = "";
                     sending = note.id;
                     store.save(note);
-                    VoiceApis.Order order = api.upload(getContentResolver(), note, account);
+                    VoiceApis.Order order;
+                    try {
+                        order = api.upload(getContentResolver(), note, account);
+                    } catch (VoiceApis.Failure rejected) {
+                        // Only 自动 may switch, and only after the model explicitly rejected the key before any order.
+                        if (rejected.kind != VoiceApis.Kind.MODEL_AUTH_REJECTED || mode != TranscriptionMode.AUTO
+                                || standard == null) {
+                            throw rejected;
+                        }
+                        note.asrAccount = standard.id;
+                        note.standardAsr = true;
+                        store.save(note);
+                        order = api.upload(getContentResolver(), note, standard);
+                    }
                     note.orderId = order.id;
-                    note.standardAsr = order.standard;
                     note.advance(VoiceNote.Phase.PROCESSING);
                     note.due = System.currentTimeMillis() + Math.min(60_000, Math.max(8000, order.estimate));
                     break;
                 }
                 case PROCESSING: {
-                    CredentialStore.Account account = require(credentials, ServiceCredentials.XFYUN, note.asrAccount);
+                    CredentialStore.Account account = credentials.xfyunAccount(note.standardAsr, note.asrAccount);
+                    if (account == null) throw new VoiceApis.Failure(VoiceApis.Kind.CONFIG, "请恢复此记录使用的"
+                            + (note.standardAsr ? TranscriptionMode.STANDARD : TranscriptionMode.MODEL).label + "凭据", 0);
                     String text = api.transcript(note, account);
                     if (text == null) {
                         note.problem = "";
@@ -297,6 +335,10 @@ public final class SyncJob extends JobService {
                     account.isEmpty() ? "请先配置" + label : "请恢复此记录使用的" + label + "凭据", 0);
         }
         return found;
+    }
+
+    private static VoiceApis.Failure missing(String label) {
+        return new VoiceApis.Failure(VoiceApis.Kind.CONFIG, "请先配置" + label, 0);
     }
 
     private static void onFailure(VoiceNote note, VoiceNote.Phase source, VoiceApis.Failure failure) {

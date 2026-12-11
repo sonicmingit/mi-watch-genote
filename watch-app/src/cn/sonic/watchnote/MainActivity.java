@@ -32,7 +32,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import org.json.JSONObject;
 
 public final class MainActivity extends WatchActivity {
-    private enum Screen { HOME, RECORDING, SAVED, HISTORY, DETAIL, SETTINGS }
+    private enum Screen { HOME, RECORDING, SAVED, HISTORY, DETAIL, SETTINGS, TRANSCRIPTION }
 
     private static final int MIC_PERMISSION = 17;
     private static final ExecutorService LOCAL = Executors.newSingleThreadExecutor();
@@ -130,6 +130,7 @@ public final class MainActivity extends WatchActivity {
                 case HISTORY: history(); break;
                 case DETAIL: detail(new NoteStore(this).get(selected)); break;
                 case SETTINGS: settings(); break;
+                case TRANSCRIPTION: transcriptionSettings(); break;
             }
         } catch (IOException error) {
             LinearLayout panel = page("无法读取记录");
@@ -252,6 +253,9 @@ public final class MainActivity extends WatchActivity {
         LinearLayout panel = page(note.title());
         text(panel, note.dateLabel() + " · " + VoiceNote.elapsed(note.duration), 12, true, 5);
         text(panel, "手表记录 · " + status(note), 12, false, 5);
+        if (!note.orderId.isEmpty() && note.phase != VoiceNote.Phase.AUDIO_READY) {
+            text(panel, "转写 · " + (note.standardAsr ? TranscriptionMode.STANDARD : TranscriptionMode.MODEL).label, 11, true, 3);
+        }
         if (!note.problem.isEmpty()) text(panel, note.problem, 11, true, 5);
         boolean hasAudio = !note.uri.isEmpty() && note.phase != VoiceNote.Phase.LOCAL_SAVE;
         if (hasAudio) {
@@ -293,7 +297,7 @@ public final class MainActivity extends WatchActivity {
                 if (!note.audioRemoved) addAction(panel, button("清理本地原音", false, () -> askClean(note.id)), 7);
                 break;
             default:
-                if (!note.problem.isEmpty() && !note.waitingForConfig) {
+                if (!note.problem.isEmpty() && (!note.waitingForConfig || note.phase == VoiceNote.Phase.AUDIO_READY)) {
                     addAction(panel, button("重试同步", false, () -> SyncJob.retry(this, note.id, false)), 7);
                 }
                 break;
@@ -302,11 +306,20 @@ public final class MainActivity extends WatchActivity {
 
     private void settings() {
         LinearLayout panel = page("设置");
+        TranscriptionMode mode = SyncJob.transcriptionMode(this);
+        addAction(panel, button("转写方式 · " + mode.label, false, () -> open(Screen.TRANSCRIPTION)), 8);
         try {
             JSONObject snapshot = new CredentialStore(this).statusSnapshot();
-            for (String service : new String[] {ServiceCredentials.GETNOTE, ServiceCredentials.XFYUN}) {
+            for (String service : new String[] {ServiceCredentials.GETNOTE, ServiceCredentials.XFYUN,
+                    ServiceCredentials.XFYUN_MODEL, ServiceCredentials.XFYUN_STANDARD}) {
+                String state = snapshot.optString(service);
+                // Dedicated per-engine credentials are optional; list them only once configured.
+                if (!ServiceCredentials.GETNOTE.equals(service) && !ServiceCredentials.XFYUN.equals(service)
+                        && "unconfigured".equals(state)) {
+                    continue;
+                }
                 text(panel, ServiceCredentials.label(service), 14, false, 7);
-                text(panel, ServiceCredentials.statusLabel(snapshot.optString(service)), 12, true, 0);
+                text(panel, ServiceCredentials.statusLabel(state), 12, true, 0);
             }
         } catch (Exception error) {
             text(panel, "配置存储暂不可读取", 13, true, 12);
@@ -317,6 +330,21 @@ public final class MainActivity extends WatchActivity {
         addAction(panel, button("仅 Wi-Fi 同步 · " + (wifi ? "开" : "关"), false, () -> SyncJob.setWifiOnly(this, !wifi)), 8);
         text(panel, "原音位置\n" + WavFiles.DIRECTORY, 12, true, 8);
         addAction(panel, button("返回首页", false, () -> open(Screen.HOME)), 9);
+    }
+
+    private void transcriptionSettings() {
+        LinearLayout panel = page("转写方式");
+        TranscriptionMode selected = SyncJob.transcriptionMode(this);
+        for (TranscriptionMode mode : TranscriptionMode.values()) {
+            boolean active = selected == mode;
+            Button choice = button(active ? mode.label + " · 当前" : mode.label, active, () -> {
+                SyncJob.setTranscriptionMode(this, mode);
+                open(Screen.SETTINGS);
+            });
+            LinearLayout.LayoutParams row = new LinearLayout.LayoutParams(dp(146), dp(44));
+            row.topMargin = dp(6);
+            panel.addView(choice, row);
+        }
     }
 
     private String status(VoiceNote note) {
@@ -459,6 +487,7 @@ public final class MainActivity extends WatchActivity {
     private void back() {
         if (screen == Screen.HOME) finish();
         else if (screen == Screen.DETAIL) open(detailFrom);
+        else if (screen == Screen.TRANSCRIPTION) open(Screen.SETTINGS);
         else open(Screen.HOME);
     }
 

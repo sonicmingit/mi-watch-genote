@@ -16,11 +16,16 @@ final class ServiceCredentials {
     private static final String GETNOTE_LIST = "https://openapi.biji.com/open/api/v1/resource/note/list?cursor=0";
     static final String GETNOTE = "getnote";
     static final String XFYUN = "xfyun";
+    static final String XFYUN_MODEL = "xfyun_model";
+    static final String XFYUN_STANDARD = "xfyun_standard";
 
     private ServiceCredentials() {}
 
     static String label(String service) {
-        return GETNOTE.equals(service) ? "得到大脑" : "讯飞转写";
+        if (GETNOTE.equals(service)) return "得到大脑";
+        if (XFYUN_MODEL.equals(service)) return TranscriptionMode.MODEL.label;
+        if (XFYUN_STANDARD.equals(service)) return TranscriptionMode.STANDARD.label;
+        return "讯飞转写";
     }
 
     static String statusLabel(String status) {
@@ -54,6 +59,7 @@ final class ServiceCredentials {
     private static String applyService(String service, JSONObject credentials, CredentialStore store) {
         boolean verify = GETNOTE.equals(service);
         String[] fields = verify ? new String[] {"client_id", "api_key"}
+                : XFYUN_STANDARD.equals(service) ? new String[] {"app_id", "api_secret"}
                 : new String[] {"app_id", "api_key", "api_secret"};
         if (credentials == null || credentials.length() != fields.length) {
             return "rejected";

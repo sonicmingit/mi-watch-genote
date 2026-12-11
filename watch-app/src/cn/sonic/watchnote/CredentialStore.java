@@ -36,33 +36,48 @@ final class CredentialStore {
 
     Account account(String provider, String expected) throws IOException, GeneralSecurityException, JSONException {
         synchronized (LOCK) {
-            JSONObject entry = read().optJSONObject(provider);
-            if (entry == null) return null;
-            for (String field : new String[] {"pending", "credentials"}) {
-                JSONObject values = entry.optJSONObject(field);
-                if (values == null) continue;
-                Account account = new Account(provider, values);
-                if (expected.isEmpty() || expected.equals(account.id)) return account;
-            }
-            return null;
+            return find(read(), provider, expected);
         }
+    }
+
+    Account xfyunAccount(boolean standard, String expected) throws IOException, GeneralSecurityException, JSONException {
+        synchronized (LOCK) {
+            JSONObject stored = read();
+            String provider = standard ? ServiceCredentials.XFYUN_STANDARD : ServiceCredentials.XFYUN_MODEL;
+            Account dedicated = find(stored, provider, expected);
+            return dedicated != null ? dedicated : find(stored, ServiceCredentials.XFYUN, expected);
+        }
+    }
+
+    private static Account find(JSONObject stored, String provider, String expected) throws GeneralSecurityException {
+        JSONObject entry = stored.optJSONObject(provider);
+        if (entry == null) return null;
+        for (String field : new String[] {"pending", "credentials"}) {
+            JSONObject values = entry.optJSONObject(field);
+            if (values == null) continue;
+            Account account = new Account(provider, values);
+            if (expected.isEmpty() || expected.equals(account.id)) return account;
+        }
+        return null;
     }
 
     void promoteXfyun(Account used) throws IOException, GeneralSecurityException, JSONException {
         synchronized (LOCK) {
-            JSONObject entry = read().optJSONObject(ServiceCredentials.XFYUN);
+            JSONObject entry = read().optJSONObject(used.provider);
             JSONObject pending = entry == null ? null : entry.optJSONObject("pending");
-            if (pending != null && new Account(ServiceCredentials.XFYUN, pending).id.equals(used.id)) {
-                save(ServiceCredentials.XFYUN, pending, true);
+            if (pending != null && new Account(used.provider, pending).id.equals(used.id)) {
+                save(used.provider, pending, true);
             }
         }
     }
 
     static final class Account {
+        final String provider;
         final JSONObject values;
         final String id;
 
         Account(String provider, JSONObject values) throws GeneralSecurityException {
+            this.provider = provider;
             this.values = values;
             String material = provider + "\n" + values.optString("client_id") + "\n" + values.optString("app_id")
                     + "\n" + values.optString("api_key") + "\n" + values.optString("api_secret");
@@ -75,7 +90,8 @@ final class CredentialStore {
         synchronized (LOCK) {
             JSONObject stored = read();
             JSONObject snapshot = new JSONObject();
-            for (String provider : new String[] {"getnote", "xfyun"}) {
+            for (String provider : new String[] {ServiceCredentials.GETNOTE, ServiceCredentials.XFYUN,
+                    ServiceCredentials.XFYUN_MODEL, ServiceCredentials.XFYUN_STANDARD}) {
                 JSONObject entry = stored.optJSONObject(provider);
                 String status = "unconfigured";
                 if (entry != null) {

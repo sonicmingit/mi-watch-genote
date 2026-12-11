@@ -44,17 +44,10 @@ final class VoiceApis {
         return nonce.toString();
     }
 
+    /** Single upload attempt to the engine chosen by {@code note.standardAsr}; callers decide any fallback. */
     Order upload(ContentResolver resolver, VoiceNote note, CredentialStore.Account account)
             throws IOException, JSONException, GeneralSecurityException, Failure {
-        if (!note.standardAsr) {
-            try {
-                return uploadTo(resolver, note, account, false);
-            } catch (Failure rejected) {
-                // Only the explicit pre-order credential rejection permits a second upload.
-                if (rejected.kind != Kind.MODEL_AUTH_REJECTED) throw rejected;
-            }
-        }
-        return uploadTo(resolver, note, account, true);
+        return uploadTo(resolver, note, account, note.standardAsr);
     }
 
     private Order uploadTo(ContentResolver resolver, VoiceNote note, CredentialStore.Account account, boolean standard)
