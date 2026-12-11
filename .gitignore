@@ -1,0 +1,4 @@
+.private/
+/配置.txt
+watch-app/.build/
+__pycache__/

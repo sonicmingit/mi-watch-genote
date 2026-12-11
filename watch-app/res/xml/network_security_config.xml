@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Watch Config Hub SDK enforces HTTPS for public hosts at runtime;
+         cleartext is allowed here only so LAN HTTP servers (e.g. 192.168.x.x:8787) work. -->
+    <base-config cleartextTrafficPermitted="true" />
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">biji.com</domain>
+        <domain includeSubdomains="true">xfyun.cn</domain>
+        <domain includeSubdomains="true">xf-yun.com</domain>
+    </domain-config>
+</network-security-config>
