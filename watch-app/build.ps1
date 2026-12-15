@@ -1,7 +1,9 @@
+#Requires -Version 7.2
 param(
-    [string]$AndroidJar,
-    [string]$BuildTools,
-    [string]$Jdk = $env:JAVA_HOME
+    [string]$AndroidJar = $env:WATCH_PLATFORM_JAR,
+    [string]$BuildTools = $env:WATCH_BUILD_TOOLS,
+    [string]$Jdk = ($env:WATCH_JDK ?? $env:JAVA_HOME),
+    [switch]$Unsigned
 )
 
 $ErrorActionPreference = 'Stop'
@@ -12,7 +14,7 @@ $distribution = Join-Path $projectRoot 'dist'
 $privateRoot = Join-Path $projectRoot '.private'
 
 if (-not $AndroidJar -or -not $BuildTools) {
-    $sdkRoots = @($env:ANDROID_SDK_ROOT, $env:ANDROID_HOME, (Join-Path $env:LOCALAPPDATA 'Android/Sdk'))
+    $sdkRoots = @($env:WATCH_ANDROID_SDK, $env:ANDROID_SDK_ROOT, $env:ANDROID_HOME, (Join-Path $env:LOCALAPPDATA 'Android/Sdk'))
     foreach ($sdkRoot in $sdkRoots) {
         if (-not $sdkRoot -or -not (Test-Path -LiteralPath $sdkRoot -PathType Container)) { continue }
         if (-not $AndroidJar) {
@@ -52,12 +54,23 @@ function Invoke-BuildTool([string]$Tool, [string[]]$Arguments) {
 $java = Find-JdkTool 'java'
 $javac = Find-JdkTool 'javac'
 $jar = Find-JdkTool 'jar'
-$keytool = Find-JdkTool 'keytool'
+
 $aapt2 = Join-Path $BuildTools 'aapt2.exe'
 $zipalign = Join-Path $BuildTools 'zipalign.exe'
 $d8 = Join-Path $BuildTools 'lib/d8.jar'
 $signer = Join-Path $BuildTools 'lib/apksigner.jar'
-foreach ($file in @($aapt2, $zipalign, $d8, $signer)) {
+$required = @($aapt2, $zipalign, $d8)
+if (!$Unsigned) {
+    $required += $signer
+    . (Join-Path $PSScriptRoot 'signing.ps1')
+    # 指纹来自已发布的 0.2.7 APK。旧工程若保留私有副本，先确认与备份一致。
+    $existing = Join-Path $privateRoot 'watchnote-debug.jks'
+    if (!(Test-Path -LiteralPath $existing -PathType Leaf)) { $existing = $null }
+    $signing = Resolve-WatchSigning -ApplicationId 'cn.sonic.watchnote' -Keytool (Find-JdkTool 'keytool') `
+        -StoreEnv 'WATCH_STORE_PASSWORD' -KeyEnv 'WATCH_KEY_PASSWORD' -RequestedKey $existing `
+        -PinnedCertificate '52e9f507ab6e8eb3295353d50af48437a94ce502c4ceca310b24fa08b6f2ecfa'
+}
+foreach ($file in $required) {
     if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing Android build tool: $file" }
 }
 
@@ -65,7 +78,7 @@ $run = Join-Path $workRoot ([Guid]::NewGuid().ToString('N'))
 $classes = Join-Path $run 'classes'
 $generated = Join-Path $run 'generated'
 $dexDirectory = Join-Path $run 'dex'
-New-Item -ItemType Directory -Force -Path $classes, $generated, $dexDirectory, $distribution, $privateRoot | Out-Null
+New-Item -ItemType Directory -Force -Path $classes, $generated, $dexDirectory, $distribution | Out-Null
 $resources = Join-Path $run 'resources.zip'
 $resourceApk = Join-Path $run 'resources.apk'
 $alignedApk = Join-Path $run 'aligned.apk'
@@ -74,7 +87,6 @@ $classJar = Join-Path $run 'classes.jar'
 $manifest = Join-Path $run 'AndroidManifest.xml'
 $stagedResources = Join-Path $run 'res'
 $stagedSources = Join-Path $run 'src'
-$key = Join-Path $privateRoot 'watchnote-debug.jks'
 
 try {
     # Some Windows Android SDK executables cannot open paths containing Chinese characters.
@@ -95,18 +107,19 @@ try {
     Invoke-BuildTool $jar @('uf', $resourceApk, '-C', $dexDirectory, 'classes.dex')
     Invoke-BuildTool $zipalign @('-f', '4', $resourceApk, $alignedApk)
 
-    if (-not (Test-Path -LiteralPath $key)) {
-        Invoke-BuildTool $keytool @('-genkeypair', '-keystore', $key, '-storetype', 'JKS', '-storepass', 'android',
-            '-keypass', 'android', '-alias', 'watchnote-debug', '-keyalg', 'RSA', '-keysize', '2048',
-            '-validity', '10000', '-dname', 'CN=Watch Note Development')
-    }
-    Invoke-BuildTool $java @('-jar', $signer, 'sign', '--ks', $key, '--ks-pass', 'pass:android',
-        '--ks-key-alias', 'watchnote-debug', '--key-pass', 'pass:android', '--v4-signing-enabled', 'false',
-        '--out', $signedApk, $alignedApk)
-    Invoke-BuildTool $java @('-jar', $signer, 'verify', '--verbose', $signedApk)
-    Invoke-BuildTool $zipalign @('-c', '4', $signedApk)
-
     $version = ([xml](Get-Content -LiteralPath $manifest -Raw)).manifest.GetAttribute('versionName', 'http://schemas.android.com/apk/res/android')
+    if ($Unsigned) {
+        Invoke-BuildTool $zipalign @('-c', '4', $alignedApk)
+        $unsignedApk = Join-Path $distribution "watchnote-$version-unsigned.apk"
+        Copy-Item -LiteralPath $alignedApk -Destination $unsignedApk -Force
+        Write-Output "Unsigned APK: $unsignedApk"
+        return
+    }
+    Invoke-BuildTool $java @('-jar', $signer, 'sign', '--ks', $signing.Key, '--ks-pass', 'env:WATCH_STORE_PASSWORD',
+        '--ks-key-alias', $signing.Alias, '--key-pass', 'env:WATCH_KEY_PASSWORD', '--v4-signing-enabled', 'false',
+        '--out', $signedApk, $alignedApk)
+    Confirm-WatchSignature $java $signer $signedApk $signing.Certificate
+    Invoke-BuildTool $zipalign @('-c', '4', $signedApk)
     $apk = Join-Path $distribution "watchnote-$version.apk"
     Copy-Item -LiteralPath $signedApk -Destination $apk -Force
     Write-Output "Verified APK: $apk"

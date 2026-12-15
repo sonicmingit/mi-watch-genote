@@ -42,7 +42,11 @@ v0.2.6 起可在手表「设置 → 转写方式」选择，也可在网页配�
 
 ### 构建入口
 
-设置 `ANDROID_HOME` 后运行 `pwsh -File watch-app/build.ps1`。也可用 `-AndroidJar`、`-BuildTools` 和 `-Jdk` 指向分开存放的 SDK 和 JDK。首次构建生成项目私有开发签名，后续复用同一签名以覆盖安装。
+使用 PowerShell 7.2+ 与 JDK 17。设置 `WATCH_ANDROID_SDK` 或 `ANDROID_HOME`，也可通过 `WATCH_JDK`、`WATCH_PLATFORM_JAR` 和 `WATCH_BUILD_TOOLS` 指定工具。命令行 `-AndroidJar`、`-BuildTools` 和 `-Jdk` 优先。
+
+- 编译验证运行 `pwsh -File watch-app/build.ps1 -Unsigned`，产出 `dist/watchnote-<版本>-unsigned.apk`，不用于安装和交付。
+- 签名运行 `pwsh -File watch-app/build.ps1`。先恢复原签名，设置 `WATCH_SIGNING_ROOT`，缺省读取 `%LOCALAPPDATA%/Sonic/watch/signing.local.json` 的 `backupRoot`。在其 `cn.sonic.watchnote/signing.json` 中维护 `applicationId`、密钥相对路径 `keystore`、`alias`、`keystoreSha256` 和 `certificateSha256`。从私有凭据向当前进程注入 `WATCH_STORE_PASSWORD` 和 `WATCH_KEY_PASSWORD`。
+- 脚本核对备份、现有工程密钥（若有）及 0.2.7 公开证书指纹。未恢复原密钥或证书冲突时停止签名，不会自动创建新密钥。
 
 ### 历史验收
 
